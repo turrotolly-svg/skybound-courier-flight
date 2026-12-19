@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skybound Courier — Flight Game</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: #07182e; overflow: hidden;
+    font-family: "Trebuchet MS", "Segoe UI", Verdana, sans-serif; color: #eaf6ff; }
+  #wrap { position: relative; width: 100vw; height: 100vh; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .panel { position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center; gap: 14px;
+    background: radial-gradient(ellipse at 50% 38%, rgba(10,40,80,.18), rgba(3,14,30,.62) 78%); }
+  .hidden { display: none !important; }
+  h1 { font-size: clamp(40px, 7vw, 84px); letter-spacing: 3px; font-weight: 900;
+    color: #fff7d6; text-shadow: 0 3px 0 #c96a1e, 0 8px 28px rgba(0,0,0,.65); }
+  h1 .sub { display: block; font-size: clamp(15px, 2.2vw, 24px); letter-spacing: 9px;
+    color: #9fdcff; text-shadow: 0 2px 10px rgba(0,0,0,.7); margin-top: 6px; }
+  h2 { font-size: clamp(34px, 5.5vw, 64px); letter-spacing: 2px; color: #fff7d6;
+    text-shadow: 0 3px 0 #c96a1e, 0 8px 24px rgba(0,0,0,.65); }
+  .brief { max-width: 640px; font-size: clamp(15px, 1.9vw, 20px); line-height: 1.55;
+    color: #dff2ff; text-shadow: 0 2px 8px rgba(0,0,0,.85); padding: 0 18px; }
+  .brief b { color: #ffd75e; }
+  button { cursor: pointer; border: 0; border-radius: 999px; padding: 15px 46px;
+    font: inherit; font-size: 21px; font-weight: 800; letter-spacing: 1px; color: #40260a;
+    background: linear-gradient(180deg, #ffe58a, #ffb02e);
+    box-shadow: 0 6px 0 #b96a12, 0 14px 30px rgba(0,0,0,.5); transition: transform .08s; }
+  button:hover { transform: translateY(-2px) scale(1.03); }
+  button:active { transform: translateY(3px); box-shadow: 0 2px 0 #b96a12; }
+  .keys { font-size: 15px; color: #b9e2ff; text-shadow: 0 1px 6px #000; line-height: 1.9; }
+  kbd { background: rgba(10,30,55,.85); border: 1px solid #5d93c4; border-bottom-width: 3px;
+    border-radius: 6px; padding: 1px 8px; font-family: inherit; font-size: 13px; color: #fff; }
+  .stats { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; }
+  .stat { background: rgba(6,26,48,.78); border: 1px solid rgba(140,205,255,.45);
+    border-radius: 14px; padding: 12px 22px; min-width: 128px; }
+  .stat .v { font-size: 32px; font-weight: 900; color: #ffd75e; }
+  .stat .k { font-size: 12px; letter-spacing: 2px; color: #9fdcff; text-transform: uppercase; }
+  #toast { position: absolute; left: 50%; top: 17%; transform: translateX(-50%);
+    font-size: clamp(22px, 3.4vw, 38px); font-weight: 900; letter-spacing: 2px;
+    color: #fff7d6; text-shadow: 0 3px 0 #c96a1e, 0 8px 22px rgba(0,0,0,.7);
+    opacity: 0; transition: opacity .25s; pointer-events: none; white-space: nowrap; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="cv" width="1280" height="720"></canvas>
+  <div id="toast"></div>
+
+  <div id="title" class="panel">
+    <h1>SKYBOUND COURIER<span class="sub">FLIGHT GAME</span></h1>
+    <p class="brief">Pilot the mail plane through <b>golden delivery rings</b> over rivers,
+      pine ridges and sunset peaks. Thread every ring, dodge storm rocks and wild geese,
+      and bring the post home before the fuel runs dry.</p>
+    <button id="startBtn">✈ &nbsp;TAKE OFF</button>
+    <p class="keys"><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> steer
+      &nbsp;·&nbsp; mouse steers too<br>
+      <kbd>Shift</kbd> boost &nbsp;·&nbsp; <kbd>Space</kbd> brake &nbsp;·&nbsp; <kbd>P</kbd> pause &nbsp;·&nbsp; <kbd>R</kbd> restart</p>
+  </div>
+
+  <div id="end" class="panel hidden">
+    <h2 id="endTitle">DELIVERY COMPLETE!</h2>
+    <p class="brief" id="endText"></p>
+    <div class="stats" id="endStats"></div>
+    <button id="againBtn">✈ &nbsp;FLY AGAIN</button>
+    <p class="keys">Press <kbd>R</kbd> or <kbd>Enter</kbd> to fly again</p>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* ================= LOGIC START (pure, testable) ================= */
+const LEVELS = [
+  { name: "Riverbend Run",   rings: 6,  fuel: 75,  wind: 0.0,  rocks: 5,  geese: 3,  hue: 205 },
+  { name: "Pine Ridge Post", rings: 8,  fuel: 85,  wind: 0.35, rocks: 9,  geese: 6,  hue: 190 },
+  { name: "Sunset Summit",   rings: 10, fuel: 95,  wind: 0.65, rocks: 14, geese: 10, hue: 24  },
+];
+function mulberry(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function createState(levelIdx, seed) {
+  const lv = LEVELS[Math.min(levelIdx, LEVELS.length - 1)];
+  const rnd = mulberry(seed == null ? 20261219 + levelIdx * 977 : seed);
+  const rings = [], rocks = [], geese = [];
+  for (let i = 0; i < lv.rings; i++)
+    rings.push({ x: (rnd() * 2 - 1) * 0.62, y: 0.28 + rnd() * 0.5,
+                 z: 900 + i * 1150 + rnd() * 350, done: false, missed: false });
+  for (let i = 0; i < lv.rocks; i++)
+    rocks.push({ x: (rnd() * 2 - 1) * 0.85, y: 0.12 + rnd() * 0.62,
+                 z: 1400 + rnd() * (lv.rings * 1150), r: 0.10 + rnd() * 0.09, hit: false });
+  for (let i = 0; i < lv.geese; i++)
+    geese.push({ x: (rnd() * 2 - 1) * 0.8, y: 0.3 + rnd() * 0.45,
+                 z: 1800 + rnd() * (lv.rings * 1150), vx: (rnd() < 0.5 ? -1 : 1) * (0.10 + rnd() * 0.12),
+                 hit: false, flap: rnd() * 6.28 });
+  return {
+    level: levelIdx, levelName: lv.name, phase: "fly",
+    px: 0, py: 0.52, vx: 0, vy: 0, bank: 0, pitch: 0,
+    speed: 150, dist: 0, heading: 90, fuel: lv.fuel, fuelMax: lv.fuel,
+    hull: 3, score: 0, ringsHit: 0, ringsTotal: lv.rings, time: 0,
+    rings, rocks, geese, wind: lv.wind, gust: 0, shake: 0, invuln: 0,
+    events: [],
+  };
+}
+function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+function step(s, input, dt) {
+  if (s.phase !== "fly") return s;
+  s.events.length = 0;
+  s.time += dt;
+  const ax = (input.right ? 1 : 0) - (input.left ? 1 : 0) + (input.mouseX || 0);
+  const ay = (input.up ? 1 : 0) - (input.down ? 1 : 0) + (input.mouseY || 0);
+  s.gust = Math.sin(s.time * 0.7) * s.wind;
+  s.vx += (ax * 2.6 + s.gust * 0.55 - s.vx * 2.4) * dt;
+  s.vy += (ay * 2.2 - s.vy * 2.6) * dt;
+  s.px = clamp(s.px + s.vx * dt, -0.92, 0.92);
+  s.py = clamp(s.py + s.vy * dt, 0.10, 0.88);
+  s.bank += ((-s.vx * 0.55) - s.bank) * Math.min(1, dt * 7);
+  s.pitch += ((-s.vy * 0.4) - s.pitch) * Math.min(1, dt * 7);
+  s.heading = ((90 + s.px * 38 + s.vx * 22) % 360 + 360) % 360;
+  const target = input.boost ? 235 : input.brake ? 88 : 152;
+  s.speed += (target - s.speed) * Math.min(1, dt * 1.6);
+  const prev = s.dist;
+  s.dist += s.speed * dt;
+  s.fuel -= dt * (input.boost ? 1.9 : 1.0);
+  s.invuln = Math.max(0, s.invuln - dt);
+  s.shake = Math.max(0, s.shake - dt * 2.2);
+  for (const r of s.rings) {
+    if (r.done || r.missed) continue;
+    if (prev < r.z && s.dist >= r.z) {
+      const d = Math.hypot(s.px - r.x, (s.py - r.y) * 1.25);
+      if (d < 0.30) {
+        r.done = true; s.ringsHit++;
+        const perfect = d < 0.11;
+        const pts = perfect ? 300 : 150;
+        s.score += pts; s.fuel = Math.min(s.fuelMax, s.fuel + 4);
+        s.events.push({ type: perfect ? "perfect" : "ring", pts });
+      } else {
+        r.missed = true; s.events.push({ type: "miss" });
+      }
+    }
+  }
+  const collide = (o, rad, kind) => {
+    if (o.hit || s.invuln > 0) return;
+    if (prev < o.z && s.dist >= o.z &&
+        Math.hypot(s.px - o.x, (s.py - o.y) * 1.25) < rad) {
+      o.hit = true; s.hull--; s.invuln = 1.6; s.shake = 1;
+      s.speed = Math.max(80, s.speed - 45);
+      s.events.push({ type: kind });
+    }
+  };
+  for (const o of s.rocks) collide(o, o.r + 0.07, "rock");
+  for (const g of s.geese) {
+    g.x += g.vx * dt; g.flap += dt * 9;
+    if (g.x > 1.05) g.x = -1.05; if (g.x < -1.05) g.x = 1.05;
+    collide(g, 0.13, "goose");
+  }
+  const lastZ = s.rings[s.rings.length - 1].z;
+  if (s.hull <= 0) { s.phase = "crashed"; s.events.push({ type: "crashed" }); }
+  else if (s.fuel <= 0) { s.fuel = 0; s.phase = "outoffuel"; s.events.push({ type: "outoffuel" }); }
+  else if (s.dist > lastZ + 700) {
+    s.score += Math.round(s.fuel) * 5 + s.hull * 100;
+    s.phase = "complete"; s.events.push({ type: "complete" });
+  }
+  return s;
+}
+function altitudeOf(s) { return Math.round(400 + s.py * 2600); }
+/* ================= LOGIC END ================= */
+
+/* ================= RENDERING / GAME SHELL ================= */
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+const W = 1280, H = 720, HORIZON = 430;
+const params = new URLSearchParams(location.search);
+const demo = params.get("screen");
+let state = createState(0), totalScore = 0, mode = "title", paused = false;
+let particles = [], clouds = [], trees = [], msgTimer = 0;
+const input = { left:0, right:0, up:0, down:0, boost:0, brake:0, mouseX:0, mouseY:0 };
+const rndScenery = mulberry(4242);
+for (let i = 0; i < 46; i++) clouds.push({ x: rndScenery(), y: rndScenery() * 0.42, s: 0.5 + rndScenery() * 1.3, z: rndScenery() });
+for (let i = 0; i < 130; i++) trees.push({ side: rndScenery() < 0.5 ? -1 : 1, off: 0.25 + rndScenery() * 1.5, z: rndScenery() * 900, s: 0.6 + rndScenery() });
+
+function toast(text) {
+  const t = document.getElementById("toast");
+  t.textContent = text; t.style.opacity = 1; msgTimer = 1.6;
+}
+function startLevel(idx) {
+  state = createState(idx);
+  particles = []; mode = "fly"; paused = false;
+  document.getElementById("title").classList.add("hidden");
+  document.getElementById("end").classList.add("hidden");
+  toast("LEVEL " + (idx + 1) + " — " + state.levelName.toUpperCase());
+}
+function finish(won, title, text) {
+  mode = "end";
+  totalScore += state.score;
+  document.getElementById("endTitle").textContent = title;
+  document.getElementById("endText").textContent = text;
+  const next = won && state.level < LEVELS.length - 1;
+  document.getElementById("againBtn").innerHTML = next ? "✈ &nbsp;NEXT ROUTE" : "✈ &nbsp;FLY AGAIN";
+  document.getElementById("endStats").innerHTML =
+    [["SCORE", totalScore], ["RINGS", state.ringsHit + " / " + state.ringsTotal],
+     ["FUEL LEFT", Math.max(0, Math.round(state.fuel)) + "s"], ["HULL", "♥".repeat(Math.max(0, state.hull)) || "—"]]
+    .map(([k, v]) => '<div class="stat"><div class="v">' + v + '</div><div class="k">' + k + "</div></div>").join("");
+  document.getElementById("end").classList.remove("hidden");
+}
+function burst(x, y, color, n) {
+  for (let i = 0; i < n; i++)
+    particles.push({ x, y, vx: (Math.random() - 0.5) * 340, vy: (Math.random() - 0.5) * 340,
+                     life: 0.7 + Math.random() * 0.6, color, r: 2 + Math.random() * 4 });
+}
+function project(x, y, z) {
+  const dz = z - state.dist;
+  if (dz < 12) return null;
+  const scale = 620 / dz;
+  return { x: W / 2 + (x - state.px * 0.55) * 560 * scale,
+           y: HORIZON - (y - 0.42) * 620 * scale, scale, dz };
+}
+function drawSky() {
+  const lv = LEVELS[state.level];
+  const g = ctx.createLinearGradient(0, 0, 0, HORIZON + 60);
+  if (state.level === 2) { g.addColorStop(0, "#2b2a63"); g.addColorStop(0.55, "#b34a6e"); g.addColorStop(1, "#ffb35c"); }
+  else if (state.level === 1) { g.addColorStop(0, "#1d6fb8"); g.addColorStop(0.7, "#7fd0f2"); g.addColorStop(1, "#d8f6ff"); }
+  else { g.addColorStop(0, "#2a8fd8"); g.addColorStop(0.7, "#8fdcff"); g.addColorStop(1, "#e6fbff"); }
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, HORIZON + 60);
+  const sunX = state.level === 2 ? W * 0.72 : W * 0.82, sunY = state.level === 2 ? 330 : 105;
+  const sg = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 150);
+  sg.addColorStop(0, "rgba(255,246,200,.95)"); sg.addColorStop(0.25, "rgba(255,214,110,.55)"); sg.addColorStop(1, "rgba(255,214,110,0)");
+  ctx.fillStyle = sg; ctx.fillRect(sunX - 160, sunY - 160, 320, 320);
+  ctx.fillStyle = "#fff3c4"; ctx.beginPath(); ctx.arc(sunX, sunY, 34, 0, 7); ctx.fill();
+  for (const c of clouds) {
+    const cx = ((c.x - state.dist * 0.000012 * (0.4 + c.z) - state.px * 0.03) % 1.2 + 1.2) % 1.2 * W - 90;
+    const cy = 30 + c.y * 330, s = c.s * (0.6 + c.z * 0.7);
+    ctx.fillStyle = state.level === 2 ? "rgba(255,190,170,.75)" : "rgba(255,255,255,.88)";
+    for (const [ox, oy, r] of [[0,0,34],[-36,8,24],[36,9,26],[0,-16,26]]) {
+      ctx.beginPath(); ctx.ellipse(cx + ox * s, cy + oy * s, r * s * 1.5, r * s * 0.62, 0, 0, 7); ctx.fill();
+    }
+  }
+  void lv;
+}
+function ridge(baseY, amp, color, seed, par) {
+  ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(0, HORIZON + 4);
+  for (let x = 0; x <= W; x += 16) {
+    const n = Math.sin((x + seed + state.dist * par) * 0.006) * 0.6 +
+              Math.sin((x + seed * 2 + state.dist * par) * 0.017) * 0.4;
+    ctx.lineTo(x, baseY - Math.abs(n) * amp);
+  }
+  ctx.lineTo(W, HORIZON + 4); ctx.closePath(); ctx.fill();
+}
+function drawGround() {
+  ridge(HORIZON, 150, state.level === 2 ? "#5b3a63" : "#5d94b8", 300, 0.004);
+  ridge(HORIZON + 2, 105, state.level === 2 ? "#3f5a4a" : "#3e7d5c", 900, 0.010);
+  const g = ctx.createLinearGradient(0, HORIZON, 0, H);
+  g.addColorStop(0, state.level === 2 ? "#2e6b4f" : "#57a773");
+  g.addColorStop(1, state.level === 2 ? "#173d2c" : "#2c6e49");
+  ctx.fillStyle = g; ctx.fillRect(0, HORIZON, W, H - HORIZON);
+  // winding river
+  ctx.strokeStyle = "rgba(120,220,255,.85)"; ctx.lineCap = "round";
+  for (let i = 0; i < 26; i++) {
+    const z0 = i / 26, z1 = (i + 1) / 26;
+    const y0 = HORIZON + Math.pow(z0, 1.7) * (H - HORIZON);
+    const y1 = HORIZON + Math.pow(z1, 1.7) * (H - HORIZON);
+    const x0 = W / 2 + Math.sin(state.dist * 0.0016 + z0 * 5.2) * 300 * (0.15 + z0) - state.px * 190 * z0;
+    const x1 = W / 2 + Math.sin(state.dist * 0.0016 + z1 * 5.2) * 300 * (0.15 + z1) - state.px * 190 * z1;
+    ctx.lineWidth = 3 + z0 * 46;
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  }
+  // field stripes rushing past
+  ctx.strokeStyle = "rgba(255,255,220,.16)";
+  for (let i = 0; i < 14; i++) {
+    const f = ((i / 14 + (state.dist * 0.0011) % (1 / 14)) % 1);
+    const y = HORIZON + Math.pow(f, 1.8) * (H - HORIZON);
+    ctx.lineWidth = 1 + f * 5;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+  // pine trees
+  const sorted = trees.map(t => ({ t, dz: ((t.z - state.dist) % 900 + 900) % 900 }))
+                      .sort((a, b) => b.dz - a.dz);
+  for (const { t, dz } of sorted) {
+    if (dz < 25) continue;
+    const scale = 620 / (dz + 130);
+    const x = W / 2 + (t.side * t.off - state.px * 0.55) * 560 * scale;
+    if (x < -80 || x > W + 80) continue;
+    const y = HORIZON + 26 * scale + Math.pow(1 - dz / 900, 2) * 210;
+    const h = 64 * scale * t.s;
+    ctx.fillStyle = "#5a3d22"; ctx.fillRect(x - 2 * scale, y - h * 0.18, 4 * scale, h * 0.2);
+    ctx.fillStyle = state.level === 2 ? "#1e4d38" : "#1f6b43";
+    for (let k = 0; k < 3; k++) {
+      const w = h * (0.52 - k * 0.13), yy = y - h * (0.16 + k * 0.27);
+      ctx.beginPath(); ctx.moveTo(x - w / 2, yy); ctx.lineTo(x + w / 2, yy); ctx.lineTo(x, yy - h * 0.42); ctx.closePath(); ctx.fill();
+    }
+  }
+}
+function drawRing(r) {
+  const p = project(r.x, r.y, r.z); if (!p || p.dz > 4200) return;
+  const rad = 165 * p.scale;
+  if (rad < 3) return;
+  const next = state.rings.find(q => !q.done && !q.missed);
+  const isNext = r === next;
+  ctx.save();
+  ctx.globalAlpha = clamp(1.25 - p.dz / 3800, 0.25, 1);
+  ctx.lineWidth = Math.max(2, 17 * p.scale);
+  ctx.strokeStyle = r.done ? "#57e389" : r.missed ? "rgba(200,210,220,.5)" : isNext ? "#ffd75e" : "#ffb02e";
+  ctx.shadowColor = isNext ? "rgba(255,200,60,.9)" : "transparent";
+  ctx.shadowBlur = isNext ? 26 : 0;
+  ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, 7); ctx.stroke();
+  ctx.lineWidth = Math.max(1, 5 * p.scale);
+  ctx.strokeStyle = "rgba(255,255,255,.85)";
+  ctx.beginPath(); ctx.arc(p.x, p.y, rad * 0.86, 0, 7); ctx.stroke();
+  if (isNext && rad > 16) {
+    ctx.fillStyle = "#fff7d6"; ctx.font = "900 " + Math.round(clamp(rad * 0.34, 13, 34)) + "px Trebuchet MS";
+    ctx.textAlign = "center";
+    ctx.fillText("✉", p.x, p.y + rad * 0.13);
+    const bob = Math.sin(state.time * 5) * 7;
+    ctx.beginPath();
+    ctx.moveTo(p.x - 13, p.y - rad - 30 + bob); ctx.lineTo(p.x + 13, p.y - rad - 30 + bob);
+    ctx.lineTo(p.x, p.y - rad - 12 + bob); ctx.closePath();
+    ctx.fillStyle = "#ffd75e"; ctx.fill();
+  }
+  ctx.restore();
+}
+function drawRock(o) {
+  const p = project(o.x, o.y, o.z); if (!p || p.dz > 3600 || o.hit) return;
+  const r = 150 * o.r * p.scale * 2.2; if (r < 3) return;
+  ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(o.z * 0.01 + state.time * 0.05);
+  ctx.fillStyle = "#6d5a70";
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = i / 8 * Math.PI * 2, rr = r * (0.72 + ((i * 37) % 10) / 28);
+    i ? ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+  }
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,.28)";
+  ctx.beginPath(); ctx.ellipse(-r * 0.3, -r * 0.35, r * 0.42, r * 0.24, -0.6, 0, 7); ctx.fill();
+  ctx.restore();
+}
+function drawGoose(g) {
+  const p = project(g.x, g.y, g.z); if (!p || p.dz > 3400 || g.hit) return;
+  const s = p.scale; if (s < 0.03) return;
+  const flap = Math.sin(g.flap) * 26 * s, dir = g.vx > 0 ? 1 : -1;
+  ctx.save(); ctx.translate(p.x, p.y); ctx.scale(dir, 1);
+  ctx.strokeStyle = "#f4f8ff"; ctx.lineWidth = Math.max(1.5, 9 * s); ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(-58 * s, flap); ctx.quadraticCurveTo(-24 * s, -14 * s, 0, 0);
+  ctx.quadraticCurveTo(24 * s, -14 * s, 58 * s, flap); ctx.stroke();
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath(); ctx.ellipse(0, 2 * s, 30 * s, 11 * s, 0, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(32 * s, -6 * s, 11 * s, 8 * s, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = "#ffb02e";
+  ctx.beginPath(); ctx.moveTo(42 * s, -6 * s); ctx.lineTo(56 * s, -2 * s); ctx.lineTo(42 * s, 1 * s); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+function drawPlane() {
+  const x = W / 2 + state.px * 330 + (state.shake ? (Math.random() - 0.5) * 16 * state.shake : 0);
+  const y = 545 - (state.py - 0.52) * 330 + Math.sin(state.time * 2.4) * 5;
+  if (state.invuln > 0 && Math.floor(state.time * 12) % 2 === 0 && mode === "fly") ctx.globalAlpha = 0.45;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(state.bank); ctx.scale(1, 1 + state.pitch * 0.35);
+  // tail
+  ctx.fillStyle = "#c0392b";
+  ctx.beginPath(); ctx.moveTo(-14, 34); ctx.lineTo(-86, 74); ctx.lineTo(-78, 92); ctx.lineTo(-8, 62); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(14, 34); ctx.lineTo(86, 74); ctx.lineTo(78, 92); ctx.lineTo(8, 62); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(0, 30); ctx.lineTo(-9, -6); ctx.lineTo(9, -6); ctx.closePath(); ctx.fill();
+  // wings
+  const wg = ctx.createLinearGradient(-190, 0, 190, 0);
+  wg.addColorStop(0, "#e74c3c"); wg.addColorStop(0.5, "#ff8a5c"); wg.addColorStop(1, "#e74c3c");
+  ctx.fillStyle = wg;
+  ctx.beginPath();
+  ctx.moveTo(-196, 42); ctx.quadraticCurveTo(-110, 8, -26, 12); ctx.lineTo(26, 12);
+  ctx.quadraticCurveTo(110, 8, 196, 42); ctx.quadraticCurveTo(120, 58, 30, 50);
+  ctx.lineTo(-30, 50); ctx.quadraticCurveTo(-120, 58, -196, 42); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#fff3d6";
+  ctx.fillRect(-196, 38, 34, 9); ctx.fillRect(162, 38, 34, 9);
+  // fuselage
+  const fg = ctx.createLinearGradient(0, -78, 0, 96);
+  fg.addColorStop(0, "#fff8ea"); fg.addColorStop(0.55, "#ffd9a0"); fg.addColorStop(1, "#e08b4e");
+  ctx.fillStyle = fg;
+  ctx.beginPath(); ctx.ellipse(0, 8, 37, 88, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = "#c0392b"; ctx.fillRect(-37, 34, 74, 13);
+  // mail sack + roundel
+  ctx.fillStyle = "#8a5a2b"; ctx.beginPath(); ctx.ellipse(0, 66, 20, 15, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = "#fff7d6"; ctx.font = "900 17px Trebuchet MS"; ctx.textAlign = "center";
+  ctx.fillText("✉", 0, 72);
+  // canopy
+  const cg = ctx.createRadialGradient(-9, -38, 4, 0, -26, 42);
+  cg.addColorStop(0, "#d9f6ff"); cg.addColorStop(1, "#2e7fb8");
+  ctx.fillStyle = cg;
+  ctx.beginPath(); ctx.ellipse(0, -26, 24, 38, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,.75)";
+  ctx.beginPath(); ctx.ellipse(-9, -44, 7, 15, -0.4, 0, 7); ctx.fill();
+  // propeller blur
+  ctx.strokeStyle = "rgba(60,40,30,.35)"; ctx.lineWidth = 7;
+  ctx.beginPath(); ctx.ellipse(0, -80, 74, 11, 0, 0, 7); ctx.stroke();
+  ctx.fillStyle = "#5a3d22"; ctx.beginPath(); ctx.arc(0, -80, 11, 0, 7); ctx.fill();
+  ctx.restore(); ctx.globalAlpha = 1;
+  if (input.boost && mode === "fly") burst(x, y + 95, "rgba(140,220,255,.9)", 2);
+}
+function gauge(x, y, label, value, frac, color) {
+  ctx.fillStyle = "rgba(5,24,46,.72)";
+  ctx.beginPath(); ctx.roundRect(x, y, 196, 58, 12); ctx.fill();
+  ctx.strokeStyle = "rgba(140,205,255,.5)"; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = "#9fdcff"; ctx.font = "700 12px Trebuchet MS"; ctx.textAlign = "left";
+  ctx.fillText(label, x + 14, y + 20);
+  ctx.fillStyle = "#ffffff"; ctx.font = "900 24px Trebuchet MS";
+  ctx.fillText(value, x + 14, y + 48);
+  if (frac != null) {
+    ctx.fillStyle = "rgba(255,255,255,.22)"; ctx.fillRect(x + 104, y + 34, 78, 10);
+    ctx.fillStyle = color; ctx.fillRect(x + 104, y + 34, 78 * clamp(frac, 0, 1), 10);
+  }
+}
+function drawHUD() {
+  if (mode === "title") return;
+  gauge(18, 16, "ALTITUDE", altitudeOf(state) + " ft", state.py, "#57c8ff");
+  gauge(18, 84, "SPEED", Math.round(state.speed) + " kt", state.speed / 250, "#ffd75e");
+  gauge(W - 214, 16, "HEADING", String(Math.round(state.heading)).padStart(3, "0") + "°", state.heading / 360, "#9fe8b0");
+  gauge(W - 214, 84, "FUEL", Math.max(0, Math.ceil(state.fuel)) + "s",
+        state.fuel / state.fuelMax, state.fuel < 14 ? "#ff5c5c" : "#ffb02e");
+  // top-center score strip
+  ctx.fillStyle = "rgba(5,24,46,.72)";
+  ctx.beginPath(); ctx.roundRect(W / 2 - 215, 14, 430, 62, 14); ctx.fill();
+  ctx.strokeStyle = "rgba(255,215,94,.65)"; ctx.stroke();
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ffd75e"; ctx.font = "900 27px Trebuchet MS";
+  ctx.fillText("✉ " + state.ringsHit + " / " + state.ringsTotal + "   ★ " +
+    (mode === "end" ? totalScore : totalScore + state.score), W / 2, 44);
+  ctx.fillStyle = "#b9e2ff"; ctx.font = "700 14px Trebuchet MS";
+  ctx.fillText("LEVEL " + (state.level + 1) + " · " + state.levelName.toUpperCase() +
+               "   HULL " + "♥".repeat(Math.max(0, state.hull)), W / 2, 66);
+  // compass ticks
+  ctx.fillStyle = "rgba(255,255,255,.8)"; ctx.font = "700 13px Trebuchet MS";
+  const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+  for (let i = 0; i < 8; i++) {
+    let rel = ((i * 45 - state.heading + 540) % 360) - 180;
+    if (Math.abs(rel) < 70) ctx.fillText(dirs[i], W / 2 + rel * 4.4, 98);
+  }
+  if (state.wind > 0) {
+    ctx.fillStyle = "#ffe9a8"; ctx.font = "800 16px Trebuchet MS";
+    ctx.fillText("WIND " + (state.gust > 0.08 ? "→→" : state.gust < -0.08 ? "←←" : "·"), W / 2, 122);
+  }
+  if (paused) {
+    ctx.fillStyle = "rgba(3,14,30,.55)"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#fff7d6"; ctx.font = "900 54px Trebuchet MS"; ctx.textAlign = "center";
+    ctx.fillText("PAUSED", W / 2, H / 2);
+  }
+}
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  drawSky(); drawGround();
+  const objs = [];
+  for (const r of state.rings) objs.push({ z: r.z, f: () => drawRing(r) });
+  for (const o of state.rocks) objs.push({ z: o.z, f: () => drawRock(o) });
+  for (const g of state.geese) objs.push({ z: g.z, f: () => drawGoose(g) });
+  objs.sort((a, b) => b.z - a.z).forEach(o => o.f());
+  for (const p of particles) {
+    ctx.globalAlpha = clamp(p.life, 0, 1); ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  drawPlane(); drawHUD();
+  // speed streaks at boost + soft vignette for depth
+  if (state.speed > 195 && mode === "fly") {
+    ctx.strokeStyle = "rgba(255,255,255,.4)"; ctx.lineWidth = 2.5; ctx.lineCap = "round";
+    for (let i = 0; i < 22; i++) {
+      const a = (i / 22) * Math.PI * 2 + state.time * 0.7;
+      const r0 = 330 + ((i * 53 + state.dist * 2) % 190);
+      ctx.beginPath();
+      ctx.moveTo(W / 2 + Math.cos(a) * r0, H / 2 + Math.sin(a) * r0 * 0.62);
+      ctx.lineTo(W / 2 + Math.cos(a) * (r0 + 64), H / 2 + Math.sin(a) * (r0 + 64) * 0.62);
+      ctx.stroke();
+    }
+  }
+  const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.42, W / 2, H / 2, H * 0.95);
+  vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(2,10,24,.34)");
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+}
+function handleEvents() {
+  for (const e of state.events) {
+    const x = W / 2 + state.px * 330, y = 470 - (state.py - 0.52) * 330;
+    if (e.type === "ring") { toast("✉ DELIVERED  +" + e.pts); burst(x, y, "#ffd75e", 26); }
+    if (e.type === "perfect") { toast("★ PERFECT DELIVERY  +" + e.pts); burst(x, y, "#fff3a0", 44); }
+    if (e.type === "miss") toast("RING MISSED");
+    if (e.type === "rock") { toast("💥 ROCK STRIKE!"); burst(x, y, "#ff8a5c", 34); }
+    if (e.type === "goose") { toast("🪿 GOOSE STRIKE!"); burst(x, y, "#ffffff", 34); }
+    if (e.type === "complete") {
+      if (state.level < LEVELS.length - 1)
+        finish(true, "ROUTE COMPLETE!", "Every parcel on the " + state.levelName + " route is delivered. The next route is longer, windier — and the geese are waiting.");
+      else
+        finish(true, "ALL MAIL DELIVERED!", "Riverbend, Pine Ridge and the Sunset Summit — every letter home before dark. You are the Skybound Courier legend.");
+    }
+    if (e.type === "crashed") finish(false, "PLANE DOWN!", "The hull gave out over the ridge. The mail is soggy, but the courier lives to fly another route.");
+    if (e.type === "outoffuel") finish(false, "OUT OF FUEL!", "The tanks ran dry short of the last rings. Thread rings to earn fuel — and ease off the boost.");
+  }
+}
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (mode === "fly" && !paused) { step(state, input, dt); handleEvents(); }
+  if (mode === "title" && !demo) { state.dist += dt * 60; state.time += dt; }
+  if (mode === "title" && demo) { state.dist = 120; state.time += dt; }
+  particles = particles.filter(p => (p.life -= dt) > 0);
+  for (const p of particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * dt; }
+  if (msgTimer > 0 && (msgTimer -= dt) <= 0) document.getElementById("toast").style.opacity = 0;
+  draw();
+  requestAnimationFrame(frame);
+}
+const keymap = { ArrowLeft:"left", KeyA:"left", ArrowRight:"right", KeyD:"right",
+                 ArrowUp:"up", KeyW:"up", ArrowDown:"down", KeyS:"down",
+                 ShiftLeft:"boost", ShiftRight:"boost", Space:"brake" };
+addEventListener("keydown", e => {
+  if (keymap[e.code]) { input[keymap[e.code]] = 1; e.preventDefault(); }
+  if (e.code === "KeyP" && mode === "fly") paused = !paused;
+  if (e.code === "KeyR") { totalScore = mode === "end" && state.phase === "complete" && state.level < LEVELS.length - 1 ? totalScore : 0;
+    startLevel(mode === "end" && state.phase === "complete" && state.level < LEVELS.length - 1 ? state.level + 1 : 0); }
+  if (e.code === "Enter" && mode !== "fly") document.getElementById(mode === "title" ? "startBtn" : "againBtn").click();
+});
+addEventListener("keyup", e => { if (keymap[e.code]) input[keymap[e.code]] = 0; });
+cv.addEventListener("mousemove", e => {
+  const r = cv.getBoundingClientRect();
+  input.mouseX = clamp(((e.clientX - r.left) / r.width - 0.5) * 2.4 - state.px * 1.6, -1, 1);
+  input.mouseY = clamp((0.52 - (e.clientY - r.top) / r.height) * 2.2, -1, 1);
+});
+cv.addEventListener("mouseleave", () => { input.mouseX = 0; input.mouseY = 0; });
+document.getElementById("startBtn").onclick = () => { totalScore = 0; startLevel(0); };
+document.getElementById("againBtn").onclick = () => {
+  if (state.phase === "complete" && state.level < LEVELS.length - 1) startLevel(state.level + 1);
+  else { totalScore = 0; startLevel(0); }
+};
+/* Demo states for screenshots: ?screen=title|flight|victory|defeat */
+if (demo === "flight" || demo === "victory" || demo === "defeat") {
+  startLevel(demo === "flight" ? 1 : 2);
+  state.dist = 2600; state.px = 0.18; state.py = 0.58; state.bank = -0.22;
+  state.ringsHit = demo === "flight" ? 3 : demo === "victory" ? state.ringsTotal : 9;
+  state.score = 1250;
+  state.rings.forEach((r, i) => {
+    if (i < state.ringsHit) { r.done = true; r.z = state.dist - 600 - i * 100; }
+    if (i > state.ringsHit) r.z = state.dist + 2400 + (i - state.ringsHit) * 1150;
+  });
+  const next = state.rings[state.ringsHit];
+  if (next) { next.x = 0.22; next.y = 0.60; next.z = state.dist + 980; }
+  if (demo !== "flight") state.bank = demo === "defeat" ? 0.35 : 0;
+  const rock = state.rocks[0]; if (rock) { rock.x = -0.55; rock.y = 0.34; rock.z = state.dist + 980; }
+  const goose = state.geese[0]; if (goose) { goose.x = 0.72; goose.y = 0.72; goose.z = state.dist + 760; }
+  if (demo === "victory") { state.phase = "complete"; state.fuel = 41; finish(true, "ALL MAIL DELIVERED!",
+    "Riverbend, Pine Ridge and the Sunset Summit — every letter home before dark. You are the Skybound Courier legend."); }
+  if (demo === "defeat") { state.phase = "crashed"; state.hull = 0; state.fuel = 12; state.shake = 0.6;
+    finish(false, "PLANE DOWN!", "The hull gave out over the ridge. The mail is soggy, but the courier lives to fly another route."); }
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
